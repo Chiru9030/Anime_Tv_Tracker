@@ -1,60 +1,51 @@
 const express = require('express');
-const router = express.Router();
-const User = require('../models/User');
-const Show = require('../models/Show');
-const { auth } = require('../middleware/auth.js');
+const { auth } = require('../middleware/auth');
+const { watchlistSchema, validateBody } = require('../middleware/validate');
 
-router.post('/me/watchlist', auth, async (req, res) => {
-  const { showId, status, currentEpisode } = req.body;
-  const userId = req.user.id;
-  
-  try {
-    const user = await User.findById(userId);
-    if (!user) return res.status(404).json({ msg: 'User not found' });
-    
-    if (!user.watchlist.includes(showId)) {
-        user.watchlist.push(showId);
-        await user.save();
+function buildUsersRouter(store) {
+  const router = express.Router();
+
+  router.get('/me/watchlist', auth, (req, res) => {
+    return res.json({ entries: store.getUserWatchlistWithShows(req.user.id) });
+  });
+
+  router.post('/me/watchlist', auth, validateBody(watchlistSchema), (req, res) => {
+    const saved = store.upsertWatchlist(req.user.id, req.body.showId, req.body);
+    if (!saved) {
+      return res.status(404).json({ msg: 'Show not found' });
     }
+    return res.json({ msg: 'Watchlist updated successfully', entry: saved });
+  });
 
-    const show = await Show.findById(showId);
-    if (show) {
-      show.status = status || show.status;
-      if (typeof currentEpisode === 'number') show.currentEpisode = currentEpisode;
-      await show.save();
-    }
-
-    res.json({ msg: 'Watchlist updated successfully' });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
-
-router.get('/me/analytics', auth, async (req, res) => {
-  try {
-    const userId = req.user.id;
-    const user = await User.findById(userId);
-    
-    if (!user) return res.status(404).json({ msg: 'User not found' });
-    
-    const userWatchlist = await Show.find({ _id: { $in: user.watchlist } });
-    const totalCompleted = userWatchlist.filter(s => s.status === 'Completed').length;
-    const totalWatching = userWatchlist.filter(s => s.status === 'Watching').length;
-    
-    const totalEpisodesWatched = userWatchlist
-        .filter(s => s.status === 'Completed')
-        .reduce((sum, s) => sum + s.totalEpisodes, 0);
+  router.get('/me/analytics', auth, (req, res) => {
+    const entries = store.getUserWatchlistWithShows(req.user.id);
+    const totalCompleted = entries.filter((s) => s.status === 'Completed').length;
+    const totalWatching = entries.filter((s) => s.status === 'Watching').length;
+    const totalPlan = entries.filter((s) => s.status === 'Plan to Watch').length;
+    const totalEpisodesWatched = entries.reduce((sum, s) => sum + Number(s.currentEpisode || 0), 0);
 
     const genreCounts = {};
-    userWatchlist.forEach(show => {
-        show.genres.forEach(g => { genreCounts[g] = (genreCounts[g] || 0) + 1; });
+    entries.forEach((s) => {
+      (s.genres || []).forEach((g) => {
+        genreCounts[g] = (genreCounts[g] || 0) + 1;
+      });
     });
-    const topGenre = Object.entries(genreCounts).sort(([, a], [, b]) => b - a)[0]?.[0] || 'None';
+    const genreBreakdown = Object.entries(genreCounts)
+      .sort((a, b) => b[1] - a[1])
+      .map(([genre, count]) => ({ genre, count }));
 
-    res.json({ totalCompleted, totalWatching, totalEpisodesWatched, topGenre });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
+    return res.json({
+      totalCompleted,
+      totalWatching,
+      totalPlan,
+      totalTracked: entries.length,
+      totalEpisodesWatched,
+      topGenre: genreBreakdown[0]?.genre || 'None',
+      genreBreakdown,
+    });
+  });
 
-module.exports = router;
+  return router;
+}
+
+module.exports = buildUsersRouter;

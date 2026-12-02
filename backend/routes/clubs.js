@@ -1,35 +1,39 @@
 const express = require('express');
-const router = express.Router();
-const Club = require('../models/Club');
 const { auth } = require('../middleware/auth');
+const { clubCreateSchema, clubPostSchema, validateBody } = require('../middleware/validate');
 
-router.post('/', auth, async (req, res) => {
-  const c = new Club(req.body);
-  c.members.push(req.user.id);
-  await c.save();
-  res.json(c);
-});
+function buildClubsRouter(store) {
+  const router = express.Router();
 
-router.post('/:id/join', auth, async (req, res) => {
-  const c = await Club.findById(req.params.id);
-  if(!c.members.includes(req.user.id)) c.members.push(req.user.id);
-  await c.save();
-  res.json({msg:'Joined club successfully'});
-});
+  router.get('/', (_req, res) => {
+    return res.json(store.listClubs());
+  });
 
-router.post('/:id/post', auth, async (req, res) => {
-  const { text, spoilers } = req.body;
-  const c = await Club.findById(req.params.id);
-  if(!c.members.includes(req.user.id)) return res.status(403).json({msg: 'Must be a member to post'});
-  
-  c.posts.push({user:req.user.id, text, spoilers});
-  await c.save();
-  res.json({msg:'Posted successfully'});
-});
+  router.post('/', auth, validateBody(clubCreateSchema), (req, res) => {
+    const created = store.createClub(req.user.id, req.body);
+    return res.status(201).json(created);
+  });
 
-router.get('/', async (req, res) => {
-  const clubs = await Club.find().limit(50);
-  res.json(clubs);
-});
+  router.post('/:id/join', auth, (req, res) => {
+    const club = store.joinClub(req.params.id, req.user.id);
+    if (!club) {
+      return res.status(404).json({ msg: 'Club not found' });
+    }
+    return res.json({ msg: 'Joined club successfully', club });
+  });
 
-module.exports = router;
+  router.post('/:id/post', auth, validateBody(clubPostSchema), (req, res) => {
+    const result = store.postToClub(req.params.id, req.user.id, req.user.name || 'Member', req.body);
+    if (result.error === 'NOT_FOUND') {
+      return res.status(404).json({ msg: 'Club not found' });
+    }
+    if (result.error === 'FORBIDDEN') {
+      return res.status(403).json({ msg: 'Join club before posting discussions' });
+    }
+    return res.status(201).json({ msg: 'Posted successfully', club: result.club, post: result.post });
+  });
+
+  return router;
+}
+
+module.exports = buildClubsRouter;

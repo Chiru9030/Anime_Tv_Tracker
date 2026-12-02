@@ -2,107 +2,180 @@ import React, { useEffect, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import axios from 'axios';
 
-export default function Show() {
+const API_BASE = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
+
+export default function Show({ user, onFlash }) {
   const { id } = useParams();
   const [show, setShow] = useState(null);
-  const [rating, setRating] = useState(8);
+  const [rating, setRating] = useState(9);
   const [reviewText, setReviewText] = useState('');
-  const [isLoggedIn, setIsLoggedIn] = useState(false);
-  const API_URL = import.meta.env.VITE_API_URL;
+  const [statusVal, setStatusVal] = useState('Watching');
+  const [epVal, setEpVal] = useState(0);
+
+  const loadShow = () => {
+    const token = sessionStorage.getItem('token');
+    const headers = token ? { Authorization: `Bearer ${token}` } : {};
+    axios
+      .get(`${API_BASE}/api/shows/${id}`, { headers })
+      .then((res) => {
+        setShow(res.data);
+        setStatusVal(res.data.status || 'Watching');
+        setEpVal(res.data.currentEpisode || 0);
+      })
+      .catch(() => setShow(null));
+  };
 
   useEffect(() => {
-    const token = localStorage.getItem('token');
-    if (token) setIsLoggedIn(true);
+    loadShow();
+  }, [id, user]);
 
-    axios.get(API_URL + '/api/shows/' + id)
-      .then(r => setShow(r.data))
-      .catch(e => console.error(e));
-  }, [id]);
-
-  const handleWatchlist = async (status) => {
-    if (!isLoggedIn) return alert('Please log in to update your watchlist.');
-    const token = localStorage.getItem('token');
+  const saveWatchlist = async (nextStatus, nextEp) => {
+    const token = sessionStorage.getItem('token');
+    if (!token) {
+      onFlash('Sign in first to update your watchlist.');
+      return;
+    }
     try {
-      await axios.post(`${API_URL}/api/users/me/watchlist`, 
-        { showId: id, status, currentEpisode: 1 }, 
+      await axios.post(
+        `${API_BASE}/api/users/me/watchlist`,
+        { showId: id, status: nextStatus, currentEpisode: nextEp },
         { headers: { Authorization: `Bearer ${token}` } }
       );
-      alert(`Status set to ${status}!`);
+      setStatusVal(nextStatus);
+      setEpVal(nextEp);
+      onFlash(`Saved progress: ${nextStatus} (Ep ${nextEp})`);
+      loadShow();
     } catch (err) {
-      alert('Failed to update watchlist. Check console.');
+      onFlash(err.response?.data?.msg || 'Failed to save progress');
     }
   };
 
   const handleReviewSubmit = async (e) => {
     e.preventDefault();
-    if (!isLoggedIn) return alert('Please log in to post a review.');
-    const token = localStorage.getItem('token');
+    const token = sessionStorage.getItem('token');
+    if (!token) {
+      onFlash('Sign in first to post a review.');
+      return;
+    }
     try {
-      await axios.post(`${API_URL}/api/shows/${id}/review`, 
-        { rating, text: reviewText }, 
+      const res = await axios.post(
+        `${API_BASE}/api/shows/${id}/review`,
+        { rating: Number(rating), text: reviewText },
         { headers: { Authorization: `Bearer ${token}` } }
       );
-      alert('Review posted successfully! Average rating recalculated.');
-      const refreshedShow = await axios.get(API_URL + '/api/shows/' + id);
-      setShow(refreshedShow.data);
-
+      setShow(res.data);
+      setReviewText('');
+      onFlash('Review saved and rating updated.');
     } catch (err) {
-      alert('Failed to post review. Check console.');
+      onFlash(err.response?.data?.msg || 'Failed to submit review');
     }
   };
 
-  if (!show) return <div>Loading show details...</div>;
-const currentEp = show.currentEpisode || 1;
-const progressPercent = show.currentEpisode > 0 ? (show.currentEpisode / show.totalEpisodes) * 100 : 0;
+  if (!show) {
+    return (
+      <div className="panel-box">
+        <p>Loading series metadata...</p>
+      </div>
+    );
+  }
 
-<div style={{ marginTop: '15px' }}>
-  <strong>Progress:</strong> {show.currentEpisode} / {show.totalEpisodes} Episodes
-  <div style={{ background: '#ddd', height: '10px', borderRadius: '5px', overflow: 'hidden', marginTop: '5px' }}>
-    <div style={{ width: `${progressPercent}%`, height: '100%', background: '#007bff', transition: 'width 0.5s' }}></div>
-  </div>
-  <small style={{ color: '#007bff' }}>{progressPercent.toFixed(1)}% Complete</small>
-</div>
+  const total = Math.max(1, Number(show.totalEpisodes || 1));
+  const progressPercent = Math.min(100, (Number(epVal) / total) * 100);
 
   return (
-    <div style={{ maxWidth: '800px', margin: '0 auto', textAlign: 'left' }}>
-      <h2>{show.title} ({show.year})</h2>
-      <img src={show.posterUrl} alt={show.title} style={{ width: '300px', float: 'left', marginRight: '20px' }} />
-      <div>
-        <p><strong>Type:</strong> {show.type}</p>
-        <p><strong>Episodes:</strong> {show.totalEpisodes}</p>
-        <p><strong>Genres:</strong> {show.genres?.join(', ')}</p>
-        <p><strong>Description:</strong> {show.description}</p>
-        <h3 style={{color: 'gold'}}>Average Rating: {show.averageRating ? show.averageRating.toFixed(1) + '/10' : 'Unrated'}</h3>
-
-        {isLoggedIn && (
-          <div style={{ marginBottom: '20px' }}>
-            <select onChange={(e) => handleWatchlist(e.target.value)} defaultValue="Watching" style={{padding: '8px', marginRight: '10px'}}>
-                <option value="Watching">Watching</option>
-                <option value="Completed">Completed</option>
-                <option value="On Hold">On Hold</option>
-                <option value="Dropped">Dropped</option>
-                <option value="Plan to Watch">Plan to Watch</option>
-            </select>
-            <button onClick={() => alert('Feature: Episode progress tracking built into next steps!')}>Update Episode (1)</button>
+    <div className="show-detail">
+      <div className="panel-box">
+        <div className="detail-head">
+          <div>
+            <h2>{show.title} ({show.year})</h2>
+            <p className="muted-note">{show.type.toUpperCase()} &bull; {(show.genres || []).join(', ')}</p>
           </div>
-        )}
-        {!isLoggedIn && <p>Log in to track this show and post reviews.</p>}
+          <span className="rating-badge">&#9733; {Number(show.averageRating || 0).toFixed(1)} / 10</span>
+        </div>
+
+        <p className="detail-desc">{show.description}</p>
+
+        <div className="progress-panel">
+          <div className="progress-head">
+            <strong>Episode Progress: {epVal} / {show.totalEpisodes}</strong>
+            <span>{progressPercent.toFixed(1)}% Complete</span>
+          </div>
+          <div className="progress-track">
+            <div className="progress-fill" style={{ width: `${progressPercent}%` }} />
+          </div>
+
+          <div className="progress-actions">
+            <select
+              value={statusVal}
+              onChange={(e) => saveWatchlist(e.target.value, epVal)}
+              disabled={!user}
+            >
+              <option value="Watching">Watching</option>
+              <option value="Completed">Completed</option>
+              <option value="On Hold">On Hold</option>
+              <option value="Dropped">Dropped</option>
+              <option value="Plan to Watch">Plan to Watch</option>
+            </select>
+            <button
+              id="incrementEpBtn"
+              type="button"
+              className="btn btn-rose"
+              disabled={!user}
+              onClick={() => {
+                const nextEp = Math.min(total, Number(epVal) + 1);
+                const nextStatus = nextEp >= total ? 'Completed' : 'Watching';
+                saveWatchlist(nextStatus, nextEp);
+              }}
+            >
+              +1 Episode
+            </button>
+          </div>
+        </div>
       </div>
 
-      <div style={{ clear: 'both', marginTop: '30px' }}>
-         <h3>Post a Review</h3>
-         {isLoggedIn ? (
-           <form onSubmit={handleReviewSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '10px', maxWidth: '400px' }}>
-             <input type="number" min="1" max="10" placeholder="Rating (1-10)" value={rating} onChange={e => setRating(Number(e.target.value))} required style={{padding: '8px'}}/>
-             <textarea placeholder="Your thoughts..." value={reviewText} onChange={e => setReviewText(e.target.value)} required style={{padding: '8px'}}/>
-             <button type="submit" style={{padding: '10px'}}>Submit Review</button>
-           </form>
-         ) : (
-             <p>Please <Link to="/login">log in</Link> to post a review.</p>
-         )}
+      <div className="panel-box">
+        <h3>Community Reviews ({(show.reviews || []).length})</h3>
+        {user ? (
+          <form onSubmit={handleReviewSubmit} className="review-form">
+            <input
+              type="number"
+              min="1"
+              max="10"
+              value={rating}
+              onChange={(e) => setRating(e.target.value)}
+              required
+            />
+            <input
+              id="reviewTextInput"
+              type="text"
+              placeholder="Share your review..."
+              value={reviewText}
+              onChange={(e) => setReviewText(e.target.value)}
+              required
+            />
+            <button type="submit" id="submitReviewBtn" className="btn btn-rose">
+              Post Review
+            </button>
+          </form>
+        ) : (
+          <p className="muted-note">Please <Link to="/login">Sign In</Link> or click Demo Member Sign-In to review.</p>
+        )}
 
-         <h3 style={{ marginTop: '30px' }}>Community Reviews:</h3>
-         <p>Review display logic is minimal for Capstone demo.</p>
+        <div className="reviews-list">
+          {(show.reviews || []).length === 0 ? (
+            <p className="muted-note">No member reviews yet. Be the first to rate this title.</p>
+          ) : (
+            show.reviews.map((rev) => (
+              <div key={rev.id} className="review-item">
+                <div className="review-top">
+                  <strong>{rev.authorName || 'Member'}</strong>
+                  <span className="rating-chip">{rev.rating} / 10</span>
+                </div>
+                <p>{rev.text}</p>
+              </div>
+            ))
+          )}
+        </div>
       </div>
     </div>
   );

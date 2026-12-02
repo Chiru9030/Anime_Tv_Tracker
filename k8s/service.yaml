@@ -1,0 +1,13 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: anime-tracker
+  namespace: anime-tracker
+spec:
+  type: ClusterIP
+  selector:
+    app: anime-tracker
+  ports:
+    - name: http
+      port: 80
+      targetPort: 8000

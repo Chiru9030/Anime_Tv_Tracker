@@ -1,38 +1,30 @@
-version: '3.8'
-
 services:
-  mongodb:
-    image: mongo:6-jammy
-    container_name: anime_tracker_db
-    restart: always
+  anime-tracker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: anime-tv-tracker
+    restart: unless-stopped
+    read_only: true
     ports:
-      - "27017:27017"
-    environment:
-      MONGO_INITDB_DATABASE: anime_tracker
-    volumes:
-      - mongo_data:/data/db
-
-  backend:
-    build: ./backend
-    container_name: anime_tracker_backend
-    restart: always
-    ports:
-      - "8000:8000"
+      - "${PORT:-8000}:8000"
     environment:
       - PORT=8000
-      - MONGO_URI=mongodb://mongodb:27017/anime_tracker
-      - JWT_SECRET=production_anime_tracker_secret_2026
-    depends_on:
-      - mongodb
-
-  frontend:
-    build: ./frontend
-    container_name: anime_tracker_frontend
-    restart: always
-    ports:
-      - "3000:80"
-    depends_on:
-      - backend
+      - NODE_ENV=${NODE_ENV:-production}
+      - DATA_DIR=/app/data
+      - CORS_ORIGINS=${CORS_ORIGINS:-http://localhost:8000,http://127.0.0.1:8000}
+      - JWT_SECRET=${JWT_SECRET:-}
+      - MONGO_URI=${MONGO_URI:-}
+      - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+    tmpfs:
+      - /tmp
+    volumes:
+      - anime_data:/app/data
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8000/api/healthz').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
 
 volumes:
-  mongo_data:
+  anime_data:

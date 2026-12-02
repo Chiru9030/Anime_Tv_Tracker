@@ -1,24 +1,47 @@
+const mongoose = require('mongoose');
+const { getJwtSecret, mongoUri } = require('../config/runtime');
 const jwt = require('jsonwebtoken');
-require('dotenv').config();
 
 function auth(req, res, next) {
-  const header = req.header('Authorization');
-  if (!header) return res.status(401).json({ msg: 'No token, authorization denied' });
-
-  const token = header.split(' ')[1]; 
-  
+  const header = req.header('Authorization') || '';
+  const [scheme, token] = header.split(' ');
+  if (scheme !== 'Bearer' || !token) {
+    return res.status(401).json({ msg: 'Bearer authentication token required' });
+  }
   try {
-    const decoded = jwt.verify(token, process.env.JWT_SECRET);
-    req.user = decoded; 
-    next();
+    req.user = jwt.verify(token, getJwtSecret());
+    return next();
   } catch (err) {
-    res.status(401).json({ msg: 'Token is not valid' });
+    return res.status(401).json({ msg: 'Invalid or expired authentication token' });
   }
 }
 
-function adminOnly(req, res, next) {
-  if (req.user?.role !== 'admin') return res.status(403).json({ msg: 'Admin access required' });
+function optionalAuth(req, _res, next) {
+  const header = req.header('Authorization') || '';
+  const [scheme, token] = header.split(' ');
+  if (scheme === 'Bearer' && token) {
+    try {
+      req.user = jwt.verify(token, getJwtSecret());
+    } catch (_err) {
+      req.user = null;
+    }
+  }
   next();
 }
 
-module.exports = { auth, adminOnly };
+function adminOnly(req, res, next) {
+  if (req.user?.role !== 'admin') {
+    return res.status(403).json({ msg: 'Admin access required' });
+  }
+  return next();
+}
+
+async function connectOptionalMongo() {
+  if (!mongoUri || mongoUri.includes('xxxxx')) {
+    return false;
+  }
+  await mongoose.connect(mongoUri);
+  return true;
+}
+
+module.exports = { auth, optionalAuth, adminOnly, connectOptionalMongo };

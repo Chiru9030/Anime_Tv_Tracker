@@ -1,35 +1,28 @@
-const express = require('express');
-const mongoose = require('mongoose');
-const cors = require('cors'); 
-require('dotenv').config(); 
+require('dotenv').config();
+const runtime = require('./config/runtime');
+const { createApp } = require('./app');
+const { connectOptionalMongo } = require('./middleware/auth');
 
-const authRoutes = require('./routes/auth');
-const showRoutes = require('./routes/shows');
-const userRoutes = require('./routes/users');
-const clubRoutes = require('./routes/clubs');
-const recRoutes = require('./routes/recs');
+const { app, logger } = createApp();
 
-const app = express();
-
-app.use(cors());
-app.use(express.json());
-
-app.use('/api/auth', authRoutes);
-app.use('/api/shows', showRoutes); 
-app.use('/api/users', userRoutes);
-app.use('/api/clubs', clubRoutes);
-app.use('/api/recs', recRoutes);
-
-app.get('/api/health', (req, res) => res.json({ status: 'ok' }));
-
-const PORT = process.env.PORT || 8000;
-const MONGO_URI = process.env.MONGO_URI;
-
-mongoose.connect(MONGO_URI, { useNewUrlParser: true, useUnifiedTopology: true })
-  .then(() => {
-    console.log('✅ MongoDB connected successfully!');
-    app.listen(PORT, () => console.log(`✅ Server started on port ${PORT}`));
+connectOptionalMongo()
+  .then((connected) => {
+    if (connected) {
+      logger.info('Connected optional MongoDB URI alongside SQLite WAL');
+    }
   })
-  .catch(err => {
-    console.error('❌ MongoDB connection error:', err);
+  .catch((err) => {
+    logger.warn({ err: err.message }, 'Optional MongoDB unavailable; running cleanly on SQLite WAL');
   });
+
+const server = app.listen(runtime.port, '0.0.0.0', () => {
+  logger.info({ port: runtime.port }, 'Anime TV Tracker v1.0.0 listening');
+});
+
+function shutdown(signal) {
+  logger.info({ signal }, 'Graceful shutdown initiated');
+  server.close(() => process.exit(0));
+}
+
+process.on('SIGTERM', () => shutdown('SIGTERM'));
+process.on('SIGINT', () => shutdown('SIGINT'));

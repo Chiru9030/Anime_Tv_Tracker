@@ -1,131 +1,86 @@
-# Anime TV Tracker 🎬📊
+# Anime TV Tracker v1.0.0
 
-A full-stack Anime tracking, community discovery, and recommendation platform built with **React + Vite**, **Node.js/Express**, and **MongoDB**. Users can discover trending anime, organize watchlists, write in-depth episode reviews, participate in community clubs, and analyze viewing habits through an interactive analytics dashboard.
+![Version](https://img.shields.io/badge/version-v1.0.0-e11d48?style=for-the-badge)
+![Node.js](https://img.shields.io/badge/Node.js-22%20%2B%20SQLite%20WAL-339933?style=for-the-badge&logo=nodedotjs&logoColor=white)
+![React](https://img.shields.io/badge/React-19%20%2B%20Vite-61DAFB?style=for-the-badge&logo=react&logoColor=black)
+![Security](https://img.shields.io/badge/Security-Helmet%20%2B%20Zod%20%2B%20RateLimit-0ea5e9?style=for-the-badge)
+![Docker](https://img.shields.io/badge/Docker-Non--Root%20Read--Only-2496ED?style=for-the-badge&logo=docker&logoColor=white)
+![License](https://img.shields.io/badge/License-MIT-10b981?style=for-the-badge)
 
----
-
-## 🌟 Key Features
-
-- **Personalized Watchlist & Progress Tracking:** Track episodes watched, plan-to-watch queues, and completion statuses.
-- **Community Clubs & Discussions:** Join community clubs to discuss episodes, fan theories, and seasonal releases.
-- **Smart Recommendations:** Algorithm-driven recommendation engine tailored to user watch history and ratings.
-- **Analytics Dashboard:** Visual insights into watch time, preferred genres, studio distribution, and rating trends.
-- **Secure Authentication:** JWT-based stateless authentication with hashed passwords and protected routes.
-- **Responsive UI:** Modern, responsive interface built with React, modular CSS, and Lucide icons.
+Full-stack **Anime & TV Tracking, Community Clubs, and Genre-Affinity Recommendation Platform** built with **React 19 + Vite**, **Node.js 22 + Express + Zod + Pino**, **SQLite WAL Persistence** (plus optional MongoDB & Jikan v4 live sync + optional Gemini Pro explainer).
 
 ---
 
-## 🏗 Architecture & Tech Stack
+## Live Interactive Demo
 
+![Anime TV Tracker Demo](docs/demo.gif)
+
+<details>
+<summary>Full-Resolution Catalog & Watchlist Screenshot</summary>
+
+![Anime TV Tracker Catalog](docs/screenshot.png)
+
+</details>
+
+---
+
+## System Architecture
+
+```mermaid
+flowchart TD
+    UI["React 19 SPA (Vite + Router v7)"] -->|"Bearer JWT + Zod JSON"| API["Express 4 Gateway (backend/app.js)"]
+    API -->|"Helmet CSP + CORS + RateLimit"| SEC["Security Middleware"]
+    API --> AUTH["Auth & scrypt/bcrypt JWT (routes/auth.js)"]
+    API --> SHOWS["Catalog + Jikan v4 Sync (routes/shows.js)"]
+    API --> WL["Per-User Watchlist & Analytics (routes/users.js)"]
+    API --> CLUBS["Spoiler-Safe Watch Clubs (routes/clubs.js)"]
+    API --> RECS["Cosine Genre + Gemini Recommender (routes/recs.js)"]
+    SHOWS & WL & CLUBS & AUTH --> DB[("Node 22 SQLite WAL\n(sqliteStore.js)")]
+    RECS -->|"Optional Key"| GEM["Google Gemini Pro API"]
+    SHOWS -->|"Free Anime Metadata"| JIK["Jikan v4 / MyAnimeList API"]
 ```
-anime_tv_tracker/
-├── frontend/                 # React + Vite Client
-│   ├── src/
-│   │   ├── components/       # Reusable UI (Sidebar, Cards, Modals)
-│   │   ├── pages/            # Home, Show, Clubs, Analytics, Login
-│   │   └── App.jsx           # Routing & App Shell
-│   └── vite.config.js
-└── backend/                  # Node.js + Express API
-    ├── config/db.js          # MongoDB Mongoose connection
-    ├── middleware/auth.js    # JWT authorization middleware
-    ├── models/               # Show, User, Club, Review schemas
-    ├── routes/               # API endpoint controllers
-    └── server.js             # Express application entrypoint
+
+---
+
+## Key Engineering Highlights
+
+- **Per-User Watchlist & Progress Isolation**: Episode progress (`currentEpisode`) and watchlist statuses (`Watching`, `Completed`, `Plan to Watch`, `On Hold`, `Dropped`) persist cleanly per authenticated user in `watchlist_entries`.
+- **Zero-Database-Boot Friction**: Runs out of the box on Node 22 native `node:sqlite` (`WAL` mode at `DATA_DIR/anime_tracker.db`) while optionally supporting external `MONGO_URI`.
+- **Live Jikan v4 Anime Sync & Optional Gemini Explainer**: Import new series directly from MyAnimeList via Jikan v4 or get tailored genre recommendations backed by cosine genre overlap.
+- **Spoiler-Safe Community Clubs & Watch Analytics**: Create/join discussion clubs with toggleable spoiler redaction and inspect pure-CSS/SVG status & genre analytics.
+- **Security Hardened**: Ephemeral CSPRNG fallback JWT secret (`0` hardcoded Compose/source secrets), Zod request validation, Helmet CSP, non-wildcard CORS allowlist, Pino structured logging, and non-root `--read-only` Docker.
+
+---
+
+## Setup & Deployment
+
+### Local Development
+```bash
+cp .env.example backend/.env
+cd backend && npm install && npm test
+npm start
+# In a second terminal:
+cd frontend && npm install && npm run dev
 ```
 
-- **Frontend:** React 19, Vite, React Router DOM, Chart.js / Recharts, Lucide Icons
-- **Backend:** Node.js, Express.js, Mongoose ODM
-- **Database:** MongoDB Atlas / Local MongoDB
-- **Security:** JSON Web Tokens (JWT), bcryptjs password hashing, CORS protection
+### Docker & Docker Compose
+```bash
+docker compose up --build -d
+curl -s http://127.0.0.1:8000/api/healthz
+```
+
+### Kubernetes, Render & VM
+- **Kubernetes**: `kubectl apply -f k8s/namespace.yaml -f k8s/configmap.yaml -f k8s/deployment.yaml -f k8s/service.yaml`
+- **Render**: Configured in [render.yaml](render.yaml)
+- **Ubuntu VM**: Automated provisioning via [deploy/vm/bootstrap.sh](deploy/vm/bootstrap.sh)
 
 ---
 
-## 🚀 Quick Start
-
-### 1. Prerequisites
-- [Node.js](https://nodejs.org/) (v18+)
-- [MongoDB](https://www.mongodb.com/) (Local instance or MongoDB Atlas URI)
-
----
-
-### 2. Backend Setup
+## Testing & Verification
 
 ```bash
-cd backend
-
-# Install dependencies
-npm install
-
-# Configure environment
-cp .env.example .env
+cd backend && npm test
 ```
+Runs the Node native integration test suite covering security headers, Zod input rejection, user auth, watchlist persistence across server restarts, review average recalculation, clubs, and genre recommendations.
 
-Edit `.env` with your MongoDB credentials:
-```env
-PORT=8000
-MONGO_URI=mongodb+srv://<username>:<password>@cluster0.mongodb.net/anime_tracker
-JWT_SECRET=your_jwt_secret_key_here
-```
-
-Seed initial anime catalogue & start server:
-```bash
-# Seed initial anime database
-node seed.js
-
-# Start backend server
-node server.js
-```
-The backend API will start on `http://localhost:8000`.
-
----
-
-### 3. Frontend Setup
-
-```bash
-cd ../frontend
-
-# Install dependencies
-npm install
-
-# Configure environment
-cp .env.example .env
-```
-
-Start the Vite development server:
-```bash
-npm run dev
-```
-Open `http://localhost:5173` in your browser.
-
----
-
-## 📡 API Endpoints
-
-### Authentication
-- `POST /api/auth/register` - Create a new user account
-- `POST /api/auth/login` - Authenticate and receive JWT token
-
-### Shows & Discovery
-- `GET /api/shows` - Fetch all shows with pagination and filtering
-- `GET /api/shows/:id` - Fetch show details and episode list
-- `POST /api/shows` - Add a new show (Admin)
-
-### Clubs & Community
-- `GET /api/clubs` - List active fan clubs
-- `POST /api/clubs/:id/join` - Join or leave club discussions
-
-### Recommendations & Analytics
-- `GET /api/recommendations` - Get personalized show recommendations
-- `GET /api/users/profile` - User watch history, stats, and genre breakdown
-
----
-
-## 🛡 Security & Best Practices
-- Environment credentials strictly isolated via `.env` files (excluded from version control).
-- Passwords salted and hashed using `bcryptjs`.
-- JWT verification on all mutations and sensitive user endpoints.
-
----
-
-## 📄 License
-This project is open-source and available under the [MIT License](LICENSE).
+Licensed under the [MIT License](LICENSE).

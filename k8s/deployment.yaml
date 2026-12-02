@@ -1,0 +1,65 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: anime-tracker
+  namespace: anime-tracker
+  labels:
+    app: anime-tracker
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: anime-tracker
+  template:
+    metadata:
+      labels:
+        app: anime-tracker
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+      containers:
+        - name: anime-tracker
+          image: ghcr.io/chiru9030/anime-tv-tracker:1.0.0
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8000
+          envFrom:
+            - configMapRef:
+                name: anime-tracker-config
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "128Mi"
+            limits:
+              cpu: "500m"
+              memory: "384Mi"
+          livenessProbe:
+            httpGet:
+              path: /api/healthz
+              port: 8000
+            initialDelaySeconds: 10
+            periodSeconds: 20
+          readinessProbe:
+            httpGet:
+              path: /api/readyz
+              port: 8000
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          volumeMounts:
+            - name: anime-data
+              mountPath: /app/data
+            - name: tmp-dir
+              mountPath: /tmp
+      volumes:
+        - name: anime-data
+          emptyDir: {}
+        - name: tmp-dir
+          emptyDir: {}

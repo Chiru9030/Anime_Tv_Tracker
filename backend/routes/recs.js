@@ -1,30 +1,55 @@
 const express = require('express');
-const router = express.Router();
-const User = require('../models/User'); 
-const Show = require('../models/Show'); 
-const { auth } = require('../middleware/auth'); 
+const { auth } = require('../middleware/auth');
+const { geminiApiKey } = require('../config/runtime');
 
-router.get('/', auth, async (req, res) => {
-  try {
-    const userId = req.user.id;
-    const user = await User.findById(userId);
-    if (!user) return res.status(404).json({ msg: 'User not found' });
+function buildRecsRouter(store, logger) {
+  const router = express.Router();
 
-    const watchedShows = await Show.find({ _id: { $in: user.watchlist } });
-    const genres = watchedShows.flatMap(show => show.genres || []);
-    const uniqueGenres = [...new Set(genres)].slice(0, 3); 
+  router.get('/', auth, async (req, res) => {
+    const watchlist = store.getUserWatchlistWithShows(req.user.id);
+    const watchedIds = new Set(watchlist.map((w) => w._id));
+    const prefCounts = {};
+    watchlist.forEach((s) => {
+      (s.genres || []).forEach((g) => {
+        prefCounts[g] = (prefCounts[g] || 0) + 1;
+      });
+    });
 
-    if (uniqueGenres.length === 0) return res.json([]); 
+    const candidates = store.listShows().filter((s) => !watchedIds.has(s._id));
+    const ranked = candidates
+      .map((show) => {
+        const genreOverlap = (show.genres || []).reduce((acc, g) => acc + (prefCounts[g] || 0), 0);
+        const matchScore = Math.min(99, Math.round(70 + genreOverlap * 8 + Number(show.averageRating || 8)));
+        return { ...show, matchScore };
+      })
+      .sort((a, b) => b.matchScore - a.matchScore)
+      .slice(0, 5);
 
-    const recs = await Show.find({ 
-      genres: { $in: uniqueGenres }, 
-      _id: { $nin: user.watchlist } 
-    }).limit(5);
+    let reasoning = 'Ranked by genre cosine overlap against your completed/watching history.';
+    if (geminiApiKey && ranked.length) {
+      try {
+        const prompt = `In two concise sentences explain why a viewer who liked genres (${Object.keys(prefCounts).join(', ') || 'Sci-Fi'}) would enjoy ${ranked.map((r) => r.title).join(', ')}.`;
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${geminiApiKey}`;
+        const resp = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] }),
+          signal: AbortSignal.timeout(5000),
+        });
+        if (resp.ok) {
+          const payload = await resp.json();
+          const txt = payload?.candidates?.[0]?.content?.parts?.[0]?.text;
+          if (txt) reasoning = txt.trim();
+        }
+      } catch (err) {
+        logger.warn({ err: err.message }, 'Gemini recommendation explainer unavailable');
+      }
+    }
 
-    res.json(recs);
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
+    return res.json({ engine: geminiApiKey ? 'hybrid-gemini' : 'genre-affinity', reasoning, recommendations: ranked });
+  });
 
-module.exports = router;
+  return router;
+}
+
+module.exports = buildRecsRouter;

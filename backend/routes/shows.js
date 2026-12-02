@@ -1,72 +1,75 @@
 const express = require('express');
-const router = express.Router();
-const Show = require('../models/Show'); 
-const Review = require('../models/Review'); 
-const User = require('../models/User'); 
-const { auth, adminOnly } = require('../middleware/auth'); 
+const { auth, optionalAuth, adminOnly } = require('../middleware/auth');
+const { showCreateSchema, reviewSchema, validateBody } = require('../middleware/validate');
 
-router.get('/', async (req, res) => {
-  try {
-    const q = {};
-    if (req.query.genre) {
-      const genreRegex = new RegExp(req.query.genre, 'i'); 
-      q.genres = { $in: [genreRegex] }; 
+function buildShowsRouter(store, logger) {
+  const router = express.Router();
+
+  router.get('/', optionalAuth, (req, res) => {
+    const genre = typeof req.query.genre === 'string' ? req.query.genre : '';
+    const q = typeof req.query.q === 'string' ? req.query.q : '';
+    const userId = req.user ? req.user.id : null;
+    return res.json(store.listShows({ genre, q, userId }));
+  });
+
+  router.get('/jikan/search', async (req, res) => {
+    const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+    if (q.length < 2) {
+      return res.status(400).json({ msg: 'Query q must be at least 2 characters' });
     }
-    
-    const shows = await Show.find(q).limit(200);
-    res.json(shows);
-  } catch (err) { 
-    console.error("Error fetching shows:", err);
-    res.status(500).json({ error: err.message }); 
-  }
-});
+    try {
+      const url = `https://api.jikan.moe/v4/anime?q=${encodeURIComponent(q)}&limit=4`;
+      const upstream = await fetch(url, { signal: AbortSignal.timeout(4500) });
+      if (!upstream.ok) {
+        throw new Error(`Jikan status ${upstream.status}`);
+      }
+      const data = await upstream.json();
+      const imported = (data.data || []).map((item) =>
+        store.createOrUpsertShow({
+          _id: `jikan-${item.mal_id}`,
+          title: item.title,
+          type: 'anime',
+          totalEpisodes: item.episodes || 12,
+          genres: (item.genres || []).map((g) => g.name).slice(0, 4).length
+            ? (item.genres || []).map((g) => g.name).slice(0, 4)
+            : ['Action'],
+          year: item.year || 2023,
+          description: (item.synopsis || 'Imported from MyAnimeList via Jikan API.').slice(0, 400),
+          posterUrl: item.images?.jpg?.image_url || '',
+          averageRating: Number(item.score || 8.0),
+        })
+      );
+      return res.json({ source: 'jikan-v4', results: imported });
+    } catch (err) {
+      logger.warn({ err: err.message }, 'Jikan search unavailable; serving local catalog matches');
+      const fallback = store.listShows({ q });
+      return res.json({ source: 'local-catalog', results: fallback });
+    }
+  });
 
-router.get('/:id', async (req, res) => {
-  try {
-    const show = await Show.findById(req.params.id); 
-    if (!show) return res.status(404).json({ msg: 'Show not found' });
-    res.json(show);
-  } catch (err) { 
-    console.error("Error fetching single show:", err);
-    res.status(500).json({ error: err.message }); 
-  }
-});
+  router.get('/:id', optionalAuth, (req, res) => {
+    const userId = req.user ? req.user.id : null;
+    const show = store.getShowById(req.params.id, userId);
+    if (!show) {
+      return res.status(404).json({ msg: 'Show not found' });
+    }
+    return res.json(show);
+  });
 
-router.post('/', auth, adminOnly, async (req, res) => {
-  try {
-    const s = new Show(req.body);
-    await s.save();
-    res.json(s);
-  } catch (err) { 
-    console.error("Error creating show:", err);
-    res.status(500).json({ error: err.message }); 
-  }
-});
+  router.post('/', auth, adminOnly, validateBody(showCreateSchema), (req, res) => {
+    const created = store.createOrUpsertShow(req.body);
+    return res.status(201).json(created);
+  });
 
-router.post('/:id/review', auth, async (req, res) => {
-  try {
-    const { rating, text } = req.body;
-    const showId = req.params.id;
+  router.post('/:id/review', auth, validateBody(reviewSchema), (req, res) => {
+    const updated = store.addReview(req.params.id, req.user.id, req.user.name || 'Member', req.body);
+    if (!updated) {
+      return res.status(404).json({ msg: 'Show not found' });
+    }
+    return res.status(201).json(updated);
+  });
 
-    const review = new Review({ user: req.user.id, show: showId, rating, text });
-    await review.save();
+  return router;
+}
 
-    const show = await Show.findById(showId);
-    show.reviews.push(review._id);
-
-    const allReviews = await Review.find({ show: showId }); 
-    const totalRating = allReviews.reduce((sum, r) => sum + r.rating, 0);
-    show.averageRating = (totalRating / allReviews.length);
-
-    await show.save();
-
-    const updatedShow = await Show.findById(showId).populate('reviews');
-    res.status(201).json(updatedShow); 
-
-  } catch (err) {
-    console.error("Review posting failed:", err);
-    res.status(500).json({ error: err.message });
-  }
-});
-
-module.exports = router;
+module.exports = buildShowsRouter;

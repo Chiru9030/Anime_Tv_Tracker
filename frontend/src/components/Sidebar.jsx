@@ -1,32 +1,61 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
+import axios from 'axios';
 
-<Link to="/?genre=Action">Action</Link> 
+const API_BASE = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
 
-export default function Sidebar() {
-  const genres = ['Action', 'Comedy', 'Drama', 'Mystery', 'Fantasy', 'Sci-Fi'];
+export default function Sidebar({ user }) {
+  const genres = ['Action', 'Sci-Fi', 'Thriller', 'Mystery', 'Fantasy', 'Comedy', 'Drama'];
+  const [recs, setRecs] = useState([]);
+  const [reasoning, setReasoning] = useState('');
+
+  useEffect(() => {
+    const token = sessionStorage.getItem('token');
+    if (!token) {
+      setRecs([]);
+      return;
+    }
+    axios
+      .get(`${API_BASE}/api/recs`, { headers: { Authorization: `Bearer ${token}` } })
+      .then((res) => {
+        setRecs(res.data.recommendations || []);
+        setReasoning(res.data.reasoning || '');
+      })
+      .catch(() => {
+        setRecs([]);
+      });
+  }, [user]);
 
   return (
-    <div className="sidebar-content" style={{ padding: '10px' }}>
-      
-      <h3 style={{ borderBottom: '1px solid #444', paddingBottom: '10px' }}>Genres</h3>
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '8px' }}>
-        {genres.map(genre => (
-          <Link to={`/browse?genre=${genre}`} key={genre} style={{ 
-            backgroundColor: '#3a3f44', padding: '5px 10px', borderRadius: '4px', textAlign: 'center', color: '#ccc'
-          }}>
+    <div className="sidebar-panel">
+      <h3>Browse Genres</h3>
+      <div className="genre-grid">
+        <Link to="/" className="genre-chip">
+          All Shows
+        </Link>
+        {genres.map((genre) => (
+          <Link to={`/?genre=${encodeURIComponent(genre)}`} key={genre} className="genre-chip">
             {genre}
           </Link>
         ))}
       </div>
 
-      <h3 style={{ borderBottom: '1px solid #444', padding: '20px 0 10px' }}>Top 03</h3>
-      <ul style={{ listStyleType: 'none', padding: 0 }}>
-        <li style={{ marginBottom: '10px' }}>01. Naruto</li>
-        <li style={{ marginBottom: '10px' }}>02. Death Note</li>
-        <li style={{ marginBottom: '10px' }}>03. Fullmetal Alchemist</li>
-      </ul>
-
+      <h3>Recommended Picks</h3>
+      {!user ? (
+        <p className="muted-note">Sign in with Demo Member to unlock personalized genre-affinity picks.</p>
+      ) : recs.length === 0 ? (
+        <p className="muted-note">Update your watchlist to generate tailored recommendations.</p>
+      ) : (
+        <div className="rec-stack">
+          <p className="muted-note">{reasoning}</p>
+          {recs.slice(0, 3).map((rec) => (
+            <Link to={`/show/${rec._id}`} key={rec._id} className="rec-item">
+              <strong>{rec.title}</strong>
+              <span className="match-pill">{rec.matchScore}% match</span>
+            </Link>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
